@@ -6,6 +6,11 @@ from fastapi import APIRouter, Depends, Request
 
 from .core import ConfigError, Store, effective_prefix_table, resolve_batch, resolve_one
 from .schemas import (
+    AllocationListOut,
+    AllocationOut,
+    AllocationReleaseIn,
+    AllocationReleaseOut,
+    AllocationRequest,
     BatchLookupIn,
     BatchLookupOut,
     DomainCreate,
@@ -317,3 +322,147 @@ def single_lookup(
     snapshot = store.snapshot()
     outcome = resolve_one(snapshot, domain.strip(), ip)
     return LookupItemOut(**outcome.to_dict())
+
+
+# ---------------------------------------------------------------------------
+# 网段领用（新备份源域上线：多个接入域共享同一个备份源域的整段地址）
+# ---------------------------------------------------------------------------
+
+def _allocation_response(allocation) -> dict:
+    return AllocationOut(**allocation.to_dict()).model_dump()
+
+
+@router.post(
+    "/allocations",
+    response_model=AllocationOut,
+    status_code=201,
+    summary="申请领用一段地址：整段核对各接入域均选中备份源域，成功即登记占用",
+    tags=["网段领用"],
+)
+@router.post(
+    "/segments/allocate",
+    response_model=AllocationOut,
+    status_code=201,
+    summary="领用接口别名 /api/segments/allocate",
+    tags=["网段领用"],
+    include_in_schema=False,
+)
+@router.post(
+    "/segment-allocations",
+    response_model=AllocationOut,
+    status_code=201,
+    summary="领用接口别名 /api/segment-allocations",
+    tags=["网段领用"],
+    include_in_schema=False,
+)
+@router.post(
+    "/segments",
+    response_model=AllocationOut,
+    status_code=201,
+    summary="领用接口别名 POST /api/segments",
+    tags=["网段领用"],
+    include_in_schema=False,
+)
+@router.post(
+    "/allocate",
+    response_model=AllocationOut,
+    status_code=201,
+    summary="领用接口别名 POST /api/allocate",
+    tags=["网段领用"],
+    include_in_schema=False,
+)
+def allocate_segment(
+    payload: AllocationRequest, store: Store = Depends(get_store)
+) -> dict:
+    allocation = store.allocate_segment(
+        pool_cidr=payload.pool_cidr,
+        prefix_length=payload.prefix_length,
+        access_domains=payload.access_domains,
+        backup_source=payload.backup_source,
+    )
+    return _allocation_response(allocation)
+
+
+@router.get(
+    "/allocations",
+    response_model=AllocationListOut,
+    summary="列出全部有效领用记录（含发放时配置版本与整段核对证据）",
+    tags=["网段领用"],
+)
+def list_allocations(store: Store = Depends(get_store)) -> dict:
+    allocations = store.list_allocations()
+    items = [_allocation_response(a) for a in allocations]
+    return {
+        "count": len(allocations),
+        "current_config_version": store.snapshot().version,
+        "allocations": items,
+        "items": items,
+    }
+
+
+@router.get(
+    "/allocations/{allocation_id}",
+    response_model=AllocationOut,
+    summary="按领用编号查询领用记录",
+    tags=["网段领用"],
+)
+def get_allocation(allocation_id: str, store: Store = Depends(get_store)) -> dict:
+    return _allocation_response(store.get_allocation(allocation_id))
+
+
+@router.delete(
+    "/allocations/{allocation_id}",
+    response_model=AllocationReleaseOut,
+    summary="凭领用编号归还网段（释放占用；路由变动不影响已领记录）",
+    tags=["网段领用"],
+)
+@router.post(
+    "/allocations/{allocation_id}/release",
+    response_model=AllocationReleaseOut,
+    summary="归还接口别名 POST /api/allocations/{id}/release",
+    tags=["网段领用"],
+    include_in_schema=False,
+)
+@router.post(
+    "/allocations/{allocation_id}/return",
+    response_model=AllocationReleaseOut,
+    summary="归还接口别名 POST /api/allocations/{id}/return",
+    tags=["网段领用"],
+    include_in_schema=False,
+)
+@router.delete(
+    "/segments/{allocation_id}",
+    response_model=AllocationReleaseOut,
+    summary="归还接口别名 DELETE /api/segments/{id}",
+    tags=["网段领用"],
+    include_in_schema=False,
+)
+def release_allocation(allocation_id: str, store: Store = Depends(get_store)) -> dict:
+    removed = store.release_allocation(allocation_id)
+    return AllocationReleaseOut(
+        released=removed.allocation_id,
+        allocation_id=removed.allocation_id,
+        cidr=removed.cidr,
+        config_version=removed.config_version,
+        remaining=len(store.list_allocations()),
+    ).model_dump()
+
+
+@router.post(
+    "/allocations/release",
+    response_model=AllocationReleaseOut,
+    summary="按请求体中的领用编号归还（POST 别名）",
+    tags=["网段领用"],
+    include_in_schema=False,
+)
+def release_allocation_by_body(
+    payload: AllocationReleaseIn, store: Store = Depends(get_store)
+) -> dict:
+    removed = store.release_allocation(payload.allocation_id)
+    return AllocationReleaseOut(
+        released=removed.allocation_id,
+        allocation_id=removed.allocation_id,
+        cidr=removed.cidr,
+        config_version=removed.config_version,
+        remaining=len(store.list_allocations()),
+    ).model_dump()

@@ -108,3 +108,4 @@ section "9. 单地址查路（/docs 里也可直接 Try it out）"
 request GET '/api/domains/vrf-dmz/lookup?ip=10.10.2.7'
 
 printf '\n演示完成。可在浏览器打开 %s/docs 交互操作。\n' "$BASE_URL"
+printf '网段领用（新备份源域整段共享）演示请运行: BASE_URL=%s bash scripts/allocation_demo.sh\n' "$BASE_URL"
